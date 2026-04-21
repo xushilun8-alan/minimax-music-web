@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*.so
+
+# Virtual environment
+.venv/
+
+# Logs
+logs/*.log
+
+# Database
+*.db
+
+# OS
+.DS_Store
+*.pid
+
+# IDE
+.vscode/
+.idea/
+
+# Generated music files
+*.mp3
+*.wav
