@@ -169,11 +169,27 @@ def generate():
     data = request.json
     prompt = data.get('prompt', '')
     lyrics = data.get('lyrics', '')
+    is_instrumental = data.get('is_instrumental', False)
+    aigc_watermark = data.get('aigc_watermark', False)
+    audio_setting = data.get('audio_setting', {})
     
-    if not prompt or not lyrics:
-        return jsonify({"success": False, "error": "缺少参数"})
+    if not prompt:
+        return jsonify({"success": False, "error": "缺少风格描述"})
+    if not is_instrumental and not lyrics:
+        return jsonify({"success": False, "error": "缺少歌词"})
     
     start_time = time.time()
+    
+    payload = {
+        "model": "music-2.6",
+        "prompt": prompt,
+        "is_instrumental": is_instrumental,
+        "aigc_watermark": aigc_watermark,
+    }
+    if not is_instrumental:
+        payload["lyrics"] = lyrics
+    if audio_setting:
+        payload["audio_setting"] = audio_setting
     
     try:
         response = requests.post(
@@ -182,11 +198,7 @@ def generate():
                 "Authorization": f"Bearer {API_KEY}",
                 "Content-Type": "application/json"
             },
-            json={
-                "model": "music-2.6",
-                "prompt": prompt,
-                "lyrics": lyrics
-            },
+            json=payload,
             timeout=300
         )
         
@@ -357,6 +369,47 @@ HTML_TEMPLATE = '''
 让我们一起飞向诺亚方舟
 承载梦想继续前行" maxlength="5000" oninput="updateCharCounter('lyrics')"></textarea>
                 <div id="lyricsCounter" class="char-counter">0 / 5000</div>
+            </div>
+            
+            <label>
+                <input type="checkbox" id="isInstrumental" onchange="toggleLyricsRequired()"> 纯音乐模式 (无人声)
+            </label>
+            
+            <div style="margin: 15px 0; padding: 15px; background: #0a2540; border-radius: 8px;">
+                <div style="color: #00d4ff; font-size: 14px; margin-bottom: 12px;">🎛️ 音频输出配置</div>
+                <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px;">
+                    <div>
+                        <label style="font-size: 12px; color: #88c8ff;">采样率</label>
+                        <select id="sampleRate" style="width:100%; background:#0f3460; border:1px solid #1a4a7a; color:#fff; padding:8px; border-radius:6px;">
+                            <option value="16000">16000</option>
+                            <option value="24000">24000</option>
+                            <option value="32000">32000</option>
+                            <option value="44100" selected>44100</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label style="font-size: 12px; color: #88c8ff;">比特率</label>
+                        <select id="bitrate" style="width:100%; background:#0f3460; border:1px solid #1a4a7a; color:#fff; padding:8px; border-radius:6px;">
+                            <option value="32000">32k</option>
+                            <option value="64000">64k</option>
+                            <option value="128000">128k</option>
+                            <option value="256000" selected>256k</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label style="font-size: 12px; color: #88c8ff;">格式</label>
+                        <select id="audioFormat" style="width:100%; background:#0f3460; border:1px solid #1a4a7a; color:#fff; padding:8px; border-radius:6px;">
+                            <option value="mp3" selected>mp3</option>
+                            <option value="wav">wav</option>
+                            <option value="pcm">pcm</option>
+                        </select>
+                    </div>
+                </div>
+                <div style="margin-top: 10px;">
+                    <label style="font-size: 12px; color: #88c8ff;">
+                        <input type="checkbox" id="aigcWatermark"> 添加AI生成水印 (非流式模式)
+                    </label>
+                </div>
             </div>
             
             <button type="submit" class="submit-btn" id="submitBtn" onclick="generateMusic()">
@@ -558,17 +611,40 @@ HTML_TEMPLATE = '''
             const start = textarea.selectionStart;
             const end = textarea.selectionEnd;
             const text = textarea.value;
-            const formattedTag = '\n' + tag + '\n';
+            const formattedTag = '\\n' + tag + '\\n';
             textarea.value = text.substring(0, start) + formattedTag + text.substring(end);
             textarea.selectionStart = textarea.selectionEnd = start + formattedTag.length;
             textarea.focus();
             updateCharCounter('lyrics');
         }
         
+        function toggleLyricsRequired() {
+            const isInstrumental = document.getElementById('isInstrumental').checked;
+            const lyricsTextarea = document.getElementById('lyrics');
+            const lyricsLabel = lyricsTextarea.closest('div').previousElementSibling;
+            if (isInstrumental) {
+                lyricsTextarea.removeAttribute('required');
+                lyricsLabel.innerHTML = '歌词 <span style="color:#888;font-weight:normal">(纯音乐模式无需歌词)</span>';
+            } else {
+                lyricsTextarea.setAttribute('required', 'true');
+                lyricsLabel.innerHTML = '歌词 <span style="color:#888;font-weight:normal">(点击标签快捷添加)</span>';
+            }
+        }
+        
         async function generateMusic() {
             const prompt = document.getElementById('prompt').value.trim();
             const lyrics = document.getElementById('lyrics').value.trim();
-            if (!prompt || !lyrics) { alert('请填写风格描述和歌词'); return; }
+            const isInstrumental = document.getElementById('isInstrumental').checked;
+            const aigcWatermark = document.getElementById('aigcWatermark').checked;
+            
+            if (!prompt) { alert('请填写风格描述'); return; }
+            if (!isInstrumental && !lyrics) { alert('请填写歌词或选择纯音乐模式'); return; }
+            
+            const audioSetting = {
+                sample_rate: parseInt(document.getElementById('sampleRate').value),
+                bitrate: parseInt(document.getElementById('bitrate').value),
+                format: document.getElementById('audioFormat').value
+            };
             
             const btn = document.getElementById('submitBtn');
             const status = document.getElementById('status');
@@ -586,7 +662,13 @@ HTML_TEMPLATE = '''
                 const response = await fetch('/generate', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ prompt, lyrics })
+                    body: JSON.stringify({ 
+                        prompt, 
+                        lyrics: isInstrumental ? '' : lyrics,
+                        is_instrumental: isInstrumental,
+                        aigc_watermark: aigcWatermark,
+                        audio_setting: audioSetting
+                    })
                 });
                 const data = await response.json();
                 
