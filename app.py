@@ -240,6 +240,79 @@ def play(filename):
         return send_file(filepath, mimetype='audio/mpeg')
     return "File not found", 404
 
+@app.route('/api/music/list', methods=['GET'])
+def list_music():
+    """获取音乐列表"""
+    try:
+        files = []
+        if os.path.exists(OUTPUT_DIR):
+            for f in os.listdir(OUTPUT_DIR):
+                if f.endswith('.mp3') or f.endswith('.wav') or f.endswith('.pcm'):
+                    filepath = os.path.join(OUTPUT_DIR, f)
+                    stat = os.stat(filepath)
+                    files.append({
+                        "name": f,
+                        "size": stat.st_size,
+                        "created": stat.st_ctime,
+                        "modified": stat.st_mtime
+                    })
+        files.sort(key=lambda x: x["created"], reverse=True)
+        return jsonify({"success": True, "files": files})
+    except Exception as e:
+        return jsonify({"success": False, "error": str(e)})
+
+@app.route('/api/music/rename', methods=['POST'])
+def rename_music():
+    """重命名音乐文件"""
+    try:
+        data = request.json
+        old_name = data.get('old_name', '').strip()
+        new_name = data.get('new_name', '').strip()
+        
+        if not old_name or not new_name:
+            return jsonify({"success": False, "error": "文件名不能为空"})
+        
+        old_path = os.path.join(OUTPUT_DIR, old_name)
+        new_path = os.path.join(OUTPUT_DIR, new_name)
+        
+        if not os.path.exists(old_path):
+            return jsonify({"success": False, "error": "文件不存在"})
+        if os.path.exists(new_path):
+            return jsonify({"success": False, "error": "目标文件名已存在"})
+        
+        os.rename(old_path, new_path)
+        return jsonify({"success": True, "message": "重命名成功"})
+    except Exception as e:
+        return jsonify({"success": False, "error": str(e)})
+
+@app.route('/api/music/delete', methods=['POST'])
+def delete_music():
+    """删除音乐文件"""
+    try:
+        data = request.json
+        filename = data.get('filename', '').strip()
+        
+        if not filename:
+            return jsonify({"success": False, "error": "文件名不能为空"})
+        
+        filepath = os.path.join(OUTPUT_DIR, filename)
+        
+        if not os.path.exists(filepath):
+            return jsonify({"success": False, "error": "文件不存在"})
+        
+        os.remove(filepath)
+        return jsonify({"success": True, "message": "删除成功"})
+    except Exception as e:
+        return jsonify({"success": False, "error": str(e)})
+
+@app.route('/download/<filename>')
+def download(filename):
+    """下载音乐文件"""
+    filepath = os.path.join(OUTPUT_DIR, filename)
+    if os.path.exists(filepath):
+        return send_file(filepath, as_attachment=True)
+    return "File not found", 404
+
 @app.route('/')
 def index():
     """主页"""
@@ -311,7 +384,31 @@ HTML_TEMPLATE = '''
         .modal-title { color: #00d4ff; font-size: 1.3em; margin-bottom: 20px; }
         .modal-buttons { display: flex; gap: 10px; justify-content: flex-end; margin-top: 20px; }
         
-        @media (max-width: 768px) {
+        /* 音乐列表 */
+        .main-layout { display: grid; grid-template-columns: 1fr 380px; gap: 20px; }
+        .music-list-card { background: #16213e; border-radius: 16px; padding: 20px; box-shadow: 0 4px 20px rgba(0,0,0,0.3); max-height: calc(100vh - 120px); overflow-y: auto; position: sticky; top: 20px; }
+        .music-list-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; }
+        .music-item { background: #0f3460; border-radius: 10px; padding: 12px 15px; margin-bottom: 10px; display: flex; align-items: center; gap: 10px; flex-direction: column; }
+        .music-item:hover { background: #1a4a7a; }
+        .music-item.playing { border: 1px solid #00d4ff; }
+        .music-info { width: 100%; display: flex; align-items: center; gap: 10px; }
+        .music-name { font-size: 13px; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; }
+        .music-meta { font-size: 11px; color: #888; margin-top: 3px; width: 100%; }
+        .music-actions { display: flex; gap: 6px; }
+        .music-actions button { background: none; border: none; color: #00d4ff; cursor: pointer; font-size: 14px; padding: 4px 6px; border-radius: 4px; transition: all 0.2s; }
+        .music-actions button:hover { background: rgba(0,212,255,0.2); }
+        .music-actions .delete-btn { color: #ff4757; }
+        .music-actions .delete-btn:hover { background: rgba(255,71,87,0.2); }
+        .empty-list { text-align: center; color: #666; padding: 40px 20px; font-size: 14px; }
+        .rename-input { background: #0a2540; border: 1px solid #00d4ff; color: #fff; padding: 6px 10px; border-radius: 6px; font-size: 13px; width: 100%; }
+        .progress-bar { width: 100%; height: 4px; background: #333; border-radius: 2px; margin-top: 8px; cursor: pointer; }
+        .progress-fill { height: 100%; background: #00d4ff; border-radius: 2px; width: 0%; transition: width 0.1s; }
+        .time-display { font-size: 11px; color: #888; margin-top: 2px; }
+        
+        @media (max-width: 900px) {
+            .main-layout { grid-template-columns: 1fr; }
+            .music-list-card { position: static; max-height: 400px; }
+        }
             .container { padding: 10px; }
             .card { padding: 16px; }
             h1 { font-size: 1.5em; }
@@ -325,6 +422,8 @@ HTML_TEMPLATE = '''
     <div class="container">
         <h1>🎵 MiniMax Music 2.6 生成器</h1>
         
+        <div class="main-layout">
+            <div class="left-column">
         <!-- 模板管理 -->
         <div class="card">
             <div class="section-title">📋 模板管理</div>
@@ -424,6 +523,17 @@ HTML_TEMPLATE = '''
             
             <div class="result" id="result"></div>
         </div>
+        </div>
+        
+        <!-- 音乐列表 -->
+        <div class="music-list-card">
+            <div class="music-list-header">
+                <div class="section-title">📁 音乐列表</div>
+                <button class="btn" onclick="loadMusicList()" style="padding:6px 12px;font-size:12px;">🔄 刷新</button>
+            </div>
+            <div id="musicList"></div>
+        </div>
+    </div>
     </div>
     
     <!-- 创建/编辑模板模态框 -->
@@ -693,6 +803,213 @@ HTML_TEMPLATE = '''
             }
             btn.disabled = false;
         }
+        
+        // ========== 音乐列表 ==========
+        let currentMusicList = [];
+        let currentAudio = null;
+        let currentPlayingName = null;
+        let currentProgressBar = null;
+        
+        function formatFileSize(bytes) {
+            if (bytes < 1024) return bytes + ' B';
+            if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+            return (bytes / (1024 * 1024)).toFixed(2) + ' MB';
+        }
+        
+        function formatTime(timestamp) {
+            const d = new Date(timestamp * 1000);
+            return d.toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+        }
+        
+        function formatSeconds(seconds) {
+            if (isNaN(seconds)) return '0:00';
+            const m = Math.floor(seconds / 60);
+            const s = Math.floor(seconds % 60);
+            return m + ':' + (s < 10 ? '0' : '') + s;
+        }
+        
+        function loadMusicList() {
+            fetch('/api/music/list')
+                .then(r => r.json())
+                .then(data => {
+                    if (data.success) {
+                        currentMusicList = data.files;
+                        renderMusicList();
+                    }
+                })
+                .catch(err => console.error('加载音乐列表失败:', err));
+        }
+        
+        function renderMusicList() {
+            const container = document.getElementById('musicList');
+            if (currentMusicList.length === 0) {
+                container.innerHTML = '<div class="empty-list">暂无音乐文件<br>生成的音乐会显示在这里</div>';
+                return;
+            }
+            container.innerHTML = currentMusicList.map(f => `
+                <div class="music-item" data-name="${f.name}" id="music-item-${f.name.replace(/[^a-zA-Z0-9]/g, '_')}">
+                    <div class="music-info">
+                        <div class="music-name" title="${f.name}">${f.name}</div>
+                        <div class="music-actions">
+                            <button onclick="togglePlay('${f.name}')" id="play-btn-${f.name.replace(/[^a-zA-Z0-9]/g, '_')}" title="播放">▶</button>
+                            <button onclick="downloadMusic('${f.name}')" title="下载">⬇</button>
+                            <button onclick="startRename('${f.name}')" title="重命名">✏</button>
+                            <button class="delete-btn" onclick="confirmDeleteMusic('${f.name}')" title="删除">🗑</button>
+                        </div>
+                    </div>
+                    <div class="progress-bar" onclick="seekProgress(event, '${f.name}')" id="progress-${f.name.replace(/[^a-zA-Z0-9]/g, '_')}">
+                        <div class="progress-fill" id="progress-fill-${f.name.replace(/[^a-zA-Z0-9]/g, '_')}"></div>
+                    </div>
+                    <div class="time-display" id="time-${f.name.replace(/[^a-zA-Z0-9]/g, '_')}">0:00 / 0:00</div>
+                </div>
+            `).join('');
+        }
+        
+        function togglePlay(filename) {
+            const safeId = filename.replace(/[^a-zA-Z0-9]/g, '_');
+            const btn = document.getElementById('play-btn-' + safeId);
+            
+            if (currentPlayingName === filename && currentAudio) {
+                if (currentAudio.paused) {
+                    currentAudio.play();
+                    btn.textContent = '⏸';
+                } else {
+                    currentAudio.pause();
+                    btn.textContent = '▶';
+                }
+                return;
+            }
+            
+            if (currentAudio) {
+                currentAudio.pause();
+                currentAudio = null;
+                if (currentPlayingName) {
+                    const prevBtn = document.getElementById('play-btn-' + currentPlayingName.replace(/[^a-zA-Z0-9]/g, '_'));
+                    if (prevBtn) prevBtn.textContent = '▶';
+                    const prevItem = document.getElementById('music-item-' + currentPlayingName.replace(/[^a-zA-Z0-9]/g, '_'));
+                    if (prevItem) prevItem.classList.remove('playing');
+                    const prevFill = document.getElementById('progress-fill-' + currentPlayingName.replace(/[^a-zA-Z0-9]/g, '_'));
+                    if (prevFill) prevFill.style.width = '0%';
+                }
+            }
+            
+            currentAudio = new Audio('/play/' + encodeURIComponent(filename));
+            currentPlayingName = filename;
+            currentProgressBar = document.getElementById('progress-fill-' + safeId);
+            const timeDisplay = document.getElementById('time-' + safeId);
+            const item = document.getElementById('music-item-' + safeId);
+            
+            item.classList.add('playing');
+            btn.textContent = '⏸';
+            
+            currentAudio.addEventListener('timeupdate', () => {
+                if (currentAudio.duration) {
+                    const percent = (currentAudio.currentTime / currentAudio.duration) * 100;
+                    if (currentProgressBar) currentProgressBar.style.width = percent + '%';
+                    if (timeDisplay) timeDisplay.textContent = formatSeconds(currentAudio.currentTime) + ' / ' + formatSeconds(currentAudio.duration);
+                }
+            });
+            
+            currentAudio.addEventListener('ended', () => {
+                btn.textContent = '▶';
+                item.classList.remove('playing');
+                if (currentProgressBar) currentProgressBar.style.width = '0%';
+                if (timeDisplay) timeDisplay.textContent = '0:00 / ' + formatSeconds(currentAudio.duration);
+                currentPlayingName = null;
+            });
+            
+            currentAudio.play().catch(err => {
+                console.error('播放失败:', err);
+                btn.textContent = '▶';
+                item.classList.remove('playing');
+            });
+        }
+        
+        function seekProgress(event, filename) {
+            if (!currentAudio || currentPlayingName !== filename) return;
+            const bar = document.getElementById('progress-' + filename.replace(/[^a-zA-Z0-9]/g, '_'));
+            if (!bar) return;
+            const rect = bar.getBoundingClientRect();
+            const percent = (event.clientX - rect.left) / rect.width;
+            if (currentAudio.duration) {
+                currentAudio.currentTime = percent * currentAudio.duration;
+            }
+        }
+        
+        function playMusic(filename) {
+            togglePlay(filename);
+        }
+        
+        function downloadMusic(filename) {
+            window.open('/download/' + encodeURIComponent(filename), '_blank');
+        }
+        
+        function startRename(filename) {
+            const safeId = filename.replace(/[^a-zA-Z0-9]/g, '_');
+            const item = document.getElementById('music-item-' + safeId);
+            if (!item) return;
+            const info = item.querySelector('.music-info');
+            const ext = filename.substring(filename.lastIndexOf('.'));
+            const baseName = filename.substring(0, filename.lastIndexOf('.'));
+            info.innerHTML = `
+                <input type="text" class="rename-input" value="${baseName}" onkeydown="if(event.key==='Enter')confirmRename('${filename}')">
+                <div class="music-meta">扩展名: ${ext}</div>
+            `;
+            info.querySelector('.rename-input').focus();
+        }
+        
+        function confirmRename(oldName) {
+            const safeId = oldName.replace(/[^a-zA-Z0-9]/g, '_');
+            const item = document.getElementById('music-item-' + safeId);
+            if (!item) return;
+            const input = item.querySelector('.rename-input');
+            const newBase = input.value.trim();
+            const ext = oldName.substring(oldName.lastIndexOf('.'));
+            const newName = newBase + ext;
+            if (!newBase) { alert('文件名不能为空'); return; }
+            if (newBase === oldName.substring(0, oldName.lastIndexOf('.'))) {
+                loadMusicList();
+                return;
+            }
+            fetch('/api/music/rename', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ old_name: oldName, new_name: newName })
+            })
+            .then(r => r.json())
+            .then(data => {
+                if (data.success) {
+                    loadMusicList();
+                } else {
+                    alert('重命名失败: ' + data.error);
+                    loadMusicList();
+                }
+            })
+            .catch(err => { alert('重命名失败: ' + err.message); loadMusicList(); });
+        }
+        
+        function confirmDeleteMusic(filename) {
+            if (!confirm(`确定要删除 "${filename}" 吗？此操作不可恢复。`)) return;
+            fetch('/api/music/delete', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ filename })
+            })
+            .then(r => r.json())
+            .then(data => {
+                if (data.success) {
+                    loadMusicList();
+                } else {
+                    alert('删除失败: ' + data.error);
+                }
+            })
+            .catch(err => alert('删除失败: ' + err.message));
+        }
+        
+        document.addEventListener('DOMContentLoaded', () => {
+            loadTemplates();
+            loadMusicList();
+        });
     </script>
 </body>
 </html>
